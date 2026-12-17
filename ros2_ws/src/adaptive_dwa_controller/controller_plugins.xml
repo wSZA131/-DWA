@@ -1,0 +1,21 @@
+<library path="adaptive_dwa_controller">
+  <class
+    name="adaptive_dwa_controller/AdaptiveDwaController"
+    type="adaptive_dwa::AdaptiveDwaController"
+    base_class_type="nav2_core::Controller">
+    <description>
+      DWA controller with a rule-based joint adaptation of the prediction horizon and the
+      obstacle weight, driven by the lidar free-space ratio and the range-closing risk.
+    </description>
+  </class>
+  <class
+    name="adaptive_dwa_controller/ProfiledController"
+    type="adaptive_dwa::ProfiledController"
+    base_class_type="nav2_core::Controller">
+    <description>
+      Timing proxy used for the external baselines (DWB, MPPI, RPP): forwards the whole
+      controller interface to the wrapped plugin and republishes the per-cycle compute
+      time on the same telemetry topic as the proposed controller.
+    </description>
+  </class>
+</library>

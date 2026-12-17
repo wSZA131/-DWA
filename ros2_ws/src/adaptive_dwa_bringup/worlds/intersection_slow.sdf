@@ -1,0 +1,276 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <world name="intersection_slow">
+    <physics name="1ms" type="dartsim">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.55 0.55 0.55 1</ambient>
+      <background>0.75 0.78 0.82 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 12 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <material>
+            <ambient>0.35 0.35 0.35 1</ambient>
+            <diffuse>0.45 0.45 0.45 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="walls">
+      <static>true</static>
+      <link name="wall_0">
+        <pose>0.100 5.000 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.200 10.000 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.200 10.000 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_1">
+        <pose>11.900 5.000 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.200 10.000 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.200 10.000 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_2">
+        <pose>6.000 0.100 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>12.000 0.200 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>12.000 0.200 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_3">
+        <pose>6.000 9.900 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>12.000 0.200 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>12.000 0.200 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_4">
+        <pose>2.500 4.150 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_5">
+        <pose>9.500 4.150 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_6">
+        <pose>2.500 5.850 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_7">
+        <pose>9.500 5.850 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>4.600 0.500 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_8">
+        <pose>5.000 2.050 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_9">
+        <pose>7.400 2.050 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_10">
+        <pose>5.000 7.950 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="wall_11">
+        <pose>7.400 7.950 0.500 0 0 0</pose>
+        <collision name="collision">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.400 3.700 1.000</size></box></geometry>
+          <material>
+            <ambient>0.55 0.57 0.60 1</ambient>
+            <diffuse>0.70 0.72 0.75 1</diffuse>
+            <specular>0.10 0.10 0.10 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <!-- Overhead observer camera: renders the real Gazebo scene so that the
+         experiment figures can show what the simulator actually looks like. -->
+    <model name="observer_camera">
+      <static>true</static>
+      <pose>6.00 1.57 6.24 0 0.93 1.5707963</pose>
+      <link name="link">
+        <sensor name="camera" type="camera">
+          <topic>/observer/image</topic>
+          <camera>
+            <horizontal_fov>1.10</horizontal_fov>
+            <image><width>960</width><height>720</height><format>R8G8B8</format></image>
+            <clip><near>0.1</near><far>80</far></clip>
+          </camera>
+          <always_on>1</always_on>
+          <update_rate>5</update_rate>
+          <visualize>false</visualize>
+        </sensor>
+      </link>
+    </model>
+
+    <model name="dynamic_obstacle">
+      <pose>6.000 2.600 0.400 0 0 0</pose>
+      <link name="body">
+        <gravity>false</gravity>
+        <inertial>
+          <mass>5.0</mass>
+          <inertia>
+            <ixx>0.2</ixx><ixy>0.0</ixy><ixz>0.0</ixz>
+            <iyy>0.2</iyy><iyz>0.0</iyz><izz>0.2</izz>
+          </inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.280</radius><length>0.800</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.280</radius><length>0.800</length></cylinder></geometry>
+          <material>
+            <ambient>0.75 0.15 0.15 1</ambient>
+            <diffuse>0.85 0.20 0.20 1</diffuse>
+          </material>
+        </visual>
+      </link>
+      <plugin filename="gz-sim-velocity-control-system" name="gz::sim::systems::VelocityControl">
+        <topic>/dynamic_obstacle/cmd_vel</topic>
+        <link_name>body</link_name>
+      </plugin>
+      <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_visual_pose>false</publish_visual_pose>
+        <publish_collision_pose>false</publish_collision_pose>
+        <publish_sensor_pose>false</publish_sensor_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <publish_nested_model_pose>false</publish_nested_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>30</update_frequency>
+      </plugin>
+    </model>
+  </world>
+</sdf>

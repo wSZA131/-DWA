@@ -1,0 +1,60 @@
+# Default parameter block of the adaptive DWA controller plugin.
+# It is copied into controller_server.ros__parameters with the controller name
+# ("FollowPath") as prefix, exactly like any other nav2 controller.
+FollowPath:
+  plugin: "adaptive_dwa_controller/AdaptiveDwaController"
+
+  # ---- predicted trajectory ----
+  sim_time_step: 0.1        # integration step of the rollouts          [s]
+  control_period: 0.10      # control period used for the dynamic window [s]
+  vx_samples: 15            # velocity samples in the dynamic window
+  vth_samples: 31           # yaw-rate samples in the dynamic window
+  lookahead_dist: 1.2       # local goal extraction from the global plan [m]
+
+  # ---- kinematics ----
+  max_vel_x: 0.45
+  min_vel_x: 0.0
+  max_vel_theta: 1.6
+  acc_lim_x: 1.2
+  acc_lim_theta: 3.0
+
+  # ---- adaptive prediction horizon: T_t = clip(T0 + k1 F - k2 R, Tmin, Tmax) ----
+  horizon_nominal: 2.5      # T0
+  horizon_min: 1.0          # T_min (hard lower bound)
+  horizon_max: 4.5          # T_max
+  k_free: 1.0               # k1
+  k_risk: 1.6               # k2
+
+  # ---- adaptive obstacle weight: w_obs = w0 + k3 R ----
+  obstacle_weight_base: 0.35  # w0
+  k_weight: 1.4               # k3
+
+  # ---- free-space ratio F_t ----
+  fov_deg: 180.0              # frontal sector used for F_t
+  free_space_threshold: 1.5   # d_free [m]
+  scan_range_max: 3.5         # d_max  [m]
+  max_scan_age: 0.5           # stale scan watchdog [s]
+
+  # ---- dynamic risk R_t = a/(d+eps) + b*max(0,-d_dot) ----
+  risk_distance_gain: 0.30    # a
+  risk_closing_gain: 0.45     # b
+  risk_reference: 1.20        # R_ref, normalisation scale
+  risk_distance_eps: 0.05     # eps [m]
+  closing_filter_alpha: 0.5   # low-pass on the closing rate
+  closing_saturation: 3.0     # [m/s]
+  ego_motion_compensation: true
+
+  # ---- trajectory scoring: G = alpha*heading + beta*vel + w_obs*clearance ----
+  heading_weight: 1.0        # alpha
+  velocity_weight: 0.35      # beta
+  clearance_cap: 2.0         # clearance is saturated here before normalisation [m]
+  collision_margin: 0.02     # extra required clearance [m]
+  safety_stop_constraint: true
+  treat_unknown_as_obstacle: false
+
+  # ---- topics and diagnostics ----
+  scan_topic: "/scan"
+  trajectory_topic: "local_trajectories"
+  metrics_topic: "adaptation_metrics"
+  publish_trajectories: true
+  publish_metrics: true

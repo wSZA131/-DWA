@@ -1,0 +1,72 @@
+# ros_gz_bridge parameter file for the adaptive DWA simulation.
+# NOTE: /clock is bridged explicitly below. The bridge used to forward the
+# Gazebo clock automatically, which no longer happens with ros_gz_bridge on
+# Jazzy + Gazebo Harmonic 8.x: without this entry ROS never sees /clock, every
+# use_sim_time node freezes at t = 0 and Nav2 never publishes map -> odom.
+# The clock_filter node still republishes it as a monotonic 50 Hz
+# /clock_filtered, so exactly one ROS publisher exists on /clock.
+# Do not add a second /clock publisher: two publishers on the same topic make
+# tf2 clear its buffer on every step.
+
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/scan"
+  gz_topic_name: "/scan"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/odom"
+  gz_topic_name: "/odom"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/cmd_vel"
+  gz_topic_name: "/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/dynamic_obstacle/cmd_vel"
+  gz_topic_name: "/dynamic_obstacle/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/dynamic_obstacle/pose"
+  gz_topic_name: "/model/dynamic_obstacle/pose"
+  ros_type_name: "geometry_msgs/msg/PoseStamped"
+  gz_type_name: "gz.msgs.Pose"
+  direction: GZ_TO_ROS
+
+# Ground truth model poses (used by the evaluation node to log the real robot
+# trajectory next to the filtered one). One entry per scenario world.
+- ros_topic_name: "/ground_truth/open_hall"
+  gz_topic_name: "/world/open_hall/dynamic_pose/info"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/ground_truth/narrow_corridor"
+  gz_topic_name: "/world/narrow_corridor/dynamic_pose/info"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/ground_truth/intersection"
+  gz_topic_name: "/world/intersection/dynamic_pose/info"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+# Overhead observer camera of the world (rendered by the sensor system).
+- ros_topic_name: "/observer/image"
+  gz_topic_name: "/observer/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS

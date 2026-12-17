@@ -1,0 +1,306 @@
+# Nav2 configuration for the adaptive DWA course project.
+# Only the local controller differs from a stock Nav2 setup: the FollowPath
+# plugin is "adaptive_dwa_controller/AdaptiveDwaController".
+
+amcl:
+  ros__parameters:
+    use_sim_time: true
+    alpha1: 0.2
+    alpha2: 0.2
+    alpha3: 0.2
+    alpha4: 0.2
+    alpha5: 0.2
+    base_frame_id: "base_footprint"
+    beam_skip_distance: 0.5
+    beam_skip_error_threshold: 0.9
+    beam_skip_threshold: 0.3
+    do_beamskip: false
+    global_frame_id: "map"
+    lambda_short: 0.1
+    laser_likelihood_max_dist: 2.0
+    laser_max_range: 12.0
+    laser_min_range: 0.12
+    laser_model_type: "likelihood_field"
+    max_beams: 90
+    max_particles: 1500
+    min_particles: 300
+    odom_frame_id: "odom"
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_fast: 0.0
+    recovery_alpha_slow: 0.0
+    resample_interval: 1
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"
+    save_pose_rate: 0.5
+    sigma_hit: 0.2
+    tf_broadcast: true
+    transform_tolerance: 1.0
+    update_min_a: 0.15
+    update_min_d: 0.15
+    z_hit: 0.6
+    z_max: 0.05
+    z_rand: 0.35
+    z_short: 0.05
+    scan_topic: scan
+    # the launch file publishes /initialpose at the spawn pose, so AMCL must not
+    # initialise itself from the (unset) initial_pose.* parameters
+    set_initial_pose: false
+    always_reset_initial_pose: false
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: base_footprint
+    odom_topic: /odom
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    action_server_result_timeout: 900.0
+    navigators: ["navigate_to_pose", "navigate_through_poses"]
+    navigate_to_pose:
+      plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
+    navigate_through_poses:
+      plugin: "nav2_bt_navigator::NavigateThroughPosesNavigator"
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    controller_frequency: 15.0
+    costmap_update_timeout: 0.30
+    odom_topic: /odom
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3
+    progress_checker_plugins: ["progress_checker"]
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]
+    use_realtime_priority: false
+
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.35
+      movement_time_allowance: 20.0
+
+    general_goal_checker:
+      stateful: True
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.20
+      # the paper evaluates path following, not final docking: accept any final
+      # heading (the DWA has no dedicated in-place rotation behaviour)
+      yaw_goal_tolerance: 3.15
+
+    FollowPath:
+      plugin: "adaptive_dwa_controller/AdaptiveDwaController"
+
+      # --- rollout ---
+      sim_time_step: 0.1
+      control_period: 0.10
+      vx_samples: 15
+      vth_samples: 31
+      lookahead_dist: 1.2
+
+      # --- kinematics (must match the URDF / Gazebo DiffDrive) ---
+      max_vel_x: 0.45
+      min_vel_x: 0.0
+      max_vel_theta: 1.6
+      acc_lim_x: 1.2
+      acc_lim_theta: 3.0
+
+      # --- adaptive horizon T_t = clip(T0 + k1 F - k2 R~, T_min, T_max) ---
+      horizon_nominal: 1.5
+      horizon_min: 1.0
+      horizon_max: 4.5
+      k_free: 2.0
+      k_risk: 1.6
+
+      # --- adaptive obstacle weight w_obs = w0 + k3 R~ ---
+      obstacle_weight_base: 0.35
+      k_weight: 1.4
+
+      # --- free space ratio F_t ---
+      fov_deg: 180.0
+      free_space_threshold: 1.5
+      scan_range_max: 3.5
+      max_scan_age: 0.5
+
+      # --- dynamic risk R_t ---
+      risk_distance_gain: 0.15
+      risk_closing_gain: 0.80
+      risk_safe_distance: 1.20
+      risk_reference: 0.90
+      # Speed safety envelope. Measured on scenario C: braking until the
+      # obstacle has passed leaves the robot *inside* the conflict zone and
+      # lowers the success rate (3/5 vs 4/5 for baseline), so the envelope is
+      # disabled by default and kept as an ablation switch.
+      risk_gate_enabled: false
+      risk_gate_threshold: 0.60
+      risk_distance_eps: 0.05
+      closing_filter_alpha: 0.5
+      closing_saturation: 3.0
+      ego_motion_compensation: true
+
+      # --- scoring G = alpha*heading + beta*vel + w_obs*clearance ---
+      heading_weight: 1.0
+      progress_weight: 1.0
+      velocity_weight: 0.35
+      clearance_cap: 2.0
+      # clearances further than this arc length do not influence the score
+      clearance_horizon: 1.5
+      # dead-band of the clearance critic [m]: differences below this are noise,
+      # the critic then contributes a neutral 0.5 instead of amplifying it
+      clearance_min_span: 0.15
+      collision_margin: 0.02
+      safety_stop_constraint: true
+      # Relative-motion braking test: reject a candidate unless the time to
+      # contact covers stopping time plus margin (see closing_aware_stop).
+      closing_aware_stop: false
+      closing_stop_margin: 0.20
+      standoff_gap: 0.24
+      # Obstacle-weight law: additive (ours) or scaled (risk-adaptive family)
+      weight_law: additive
+      weight_scale_gain: 4.0
+      treat_unknown_as_obstacle: false
+
+      # --- runtime ablation switches (also exposed as SetBool services) ---
+      # controller_server/enable_horizon_adaptation, .../enable_weight_adaptation
+      enable_horizon_adaptation: true
+      enable_weight_adaptation: true
+
+      # --- command smoothing (acceleration-limited output) ---
+      command_accel_limit: true
+
+      # --- IO ---
+      scan_topic: "/scan"
+      trajectory_topic: "local_trajectories"
+      metrics_topic: "adaptation_metrics"
+      optimal_path_topic: "optimal_trajectory"
+      publish_trajectories: true
+      publish_metrics: true
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      update_frequency: 10.0
+      publish_frequency: 5.0
+      global_frame: odom
+      robot_base_frame: base_footprint
+      rolling_window: true
+      width: 6
+      height: 6
+      resolution: 0.05
+      robot_radius: 0.22
+      plugins: ["obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "LaserScan"
+          raytrace_max_range: 3.5
+          raytrace_min_range: 0.0
+          obstacle_max_range: 3.0
+          obstacle_min_range: 0.0
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: 0.35
+      always_send_full_costmap: True
+  local_costmap_client:
+    ros__parameters:
+      use_sim_time: true
+  local_costmap_rclcpp_node:
+    ros__parameters:
+      use_sim_time: true
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      update_frequency: 2.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_footprint
+      robot_radius: 0.22
+      resolution: 0.05
+      track_unknown_space: true
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          data_type: "LaserScan"
+          raytrace_max_range: 3.5
+          raytrace_min_range: 0.0
+          obstacle_max_range: 3.0
+          obstacle_min_range: 0.0
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: 0.45
+      always_send_full_costmap: True
+  global_costmap_client:
+    ros__parameters:
+      use_sim_time: true
+  global_costmap_rclcpp_node:
+    ros__parameters:
+      use_sim_time: true
+
+map_server:
+  ros__parameters:
+    use_sim_time: true
+    # yaml_filename is injected by the launch file from the selected scenario
+    topic_name: "map"
+    frame_id: "map"
+
+planner_server:
+  ros__parameters:
+    use_sim_time: true
+    expected_planner_frequency: 5.0
+    planner_plugins: ["GridBased"]
+    costmap_update_timeout: 1.0
+    GridBased:
+      plugin: "nav2_navfn_planner::NavfnPlanner"
+      tolerance: 0.4
+      use_astar: true
+      allow_unknown: true
+
+behavior_server:
+  ros__parameters:
+    use_sim_time: true
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "wait"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
+    backup:
+      plugin: "nav2_behaviors::BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors::DriveOnHeading"
+    wait:
+      plugin: "nav2_behaviors::Wait"
+    local_frame: odom
+    global_frame: map
+    robot_base_frame: base_footprint
+    transform_tolerance: 0.2
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 1.0
+    min_rotational_vel: 0.4
+    rotational_acc_lim: 3.0

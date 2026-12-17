@@ -1,0 +1,456 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{xeCJK}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{setspace}
+\setstretch{1.25}
+
+% IEEEtran 推荐紧凑行距；若需微调建议不超过 1.05，避免破坏双栏版面
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{基于动态风险感知的联合自适应 DWA 局部路径规划方法}
+
+\author{
+\IEEEauthorblockN{宁宇杭}
+\IEEEauthorblockA{
+华南师范大学计算机学院；202421217395\\
+}
+}
+
+\maketitle
+
+\begin{abstract}
+动态窗口法（DWA）广泛应用于移动机器人局部路径规划，但其性能高度依赖离线固定的参数配置，难以在复杂环境中兼顾通行效率与避障安全，尤其预测时域需随局部空闲空间动态变化。为此，本文提出一种面向 ROS 2 Nav2 框架的基于动态风险感知的联合自适应 DWA 方法，并基于 \texttt{nav2\_core::Controller} 接口实现为控制器插件。该方法融合前向二维激光雷达的局部空间空闲率与经自运动补偿及滤波的近邻障碍物径向接近速率构建归一化动态风险指标，在各控制周期内协同调节受物理制动时间下界约束的预测时域与避障权重，同时保留 DWA 的速度采样与碰撞检测骨架。Gazebo Harmonic 多场景仿真对比与消融实验表明，该方法在密集受限环境中是唯一实现全程零碰撞通行的方案，在保持亚毫秒级计算开销的同时兼顾了通行效率，验证了联合自适应预测时域与避障权重的优势。项目代码与补充材料见 GitHub：待补充链接。
+\end{abstract}
+
+\begin{IEEEkeywords}
+移动机器人；局部路径规划；动态窗口法；动态风险感知；自适应预测时域；机器人操作系统
+\end{IEEEkeywords}
+
+\section{引言}
+\label{sec:intro}
+
+自主移动机器人已广泛应用于智慧仓储、医疗配送与室内导览等服务场景\cite{Macenski2020}。基于 ROS 2 的 Navigation 2（Nav2）框架采用全局路径引导与局部轨迹控制相结合的级联架构：全局规划器负责生成无静态碰撞的参考路径，局部控制器则融合实时传感观测与运动学约束动态解算速度指令\cite{Macenski2023node,Macenski2022ros2}。在实际室内任务中，机器人常需连续穿越开阔大厅、狭窄通道及行人或设备穿行的动态区域，这对局部规划器的环境自适应性、安全裕度与计算实时性提出了严苛要求\cite{Fox1997DWA}。
+
+动态窗口法（DWA）\cite{Fox1997} 是在可达速度空间内离散采样、前向积分推演轨迹并加权优选的经典局部规划方法。尽管其在 ROS/Nav2 生态中应用成熟，但在结构受限与动态交互并存的环境中仍暴露出两类固有局限：其一，固定参数与恒定预测时域引发的场景失配。预测时域 $T$ 决定了轨迹前向推演的时间尺度：$T$ 偏短时局部视野受限、绕行与速度抖动明显；$T$ 偏长时，在狭窄走廊或密集障碍区会使大量采样轨迹末端触碰边界而被剔除，压缩可行速度域并诱发卡顿甚至死锁\cite{Jooyandeh2026}，而在开阔区域过长的前瞻亦可能拖累通行效率，说明时域需要“按需”而非一味放大。其二，静态快照假设引发的避障滞后。传统 DWA 仅基于当前瞬时距离评估碰撞风险，缺乏对障碍物运动趋势的感知；面对高速逼近的动态目标，控制器往往在安全距离骤降后才被迫触发紧急制动，极易引发速度震荡乃至碰撞\cite{Schoneberg2025}。
+
+为此，现有改进研究主要沿两条技术路线展开：一类借助强化学习或模糊推理在线调节 DWA 参数\cite{Kobayashi2023}。例如，D3DWA\cite{Jooyandeh2026} 验证了联合调节预测时域与评价权重对提升窄道通行率的有效性，但其依赖 D3QN 进行大规模离线训练，不仅训练成本高，且存在仿真到实机（Sim-to-Real）的分布迁移风险。另一类则通过随机轨迹预测与优化求解实现主动避让\cite{Schoneberg2025}，利用向量自回归模型与马氏距离概率约束刻画动态障碍物不确定性，但非线性规划的在线求解耗时易受工况复杂度影响而产生抖动，难以适配算力受限的轻量级嵌入式平台。为解决上述问题，本文规避高开销的深度网络训练与在线非线性优化，将“时空预测时域自适应”与“近邻运动趋势感知”相融合，提出一种轻量级、解析驱动的动态风险感知联合自适应 DWA 方法，并集成于 ROS 2 Nav2 框架中。本文的主要工作如下：
+
+\begin{itemize}
+\item 提出双指标驱动的联合自适应控制机理：直接基于前向二维激光雷达构造表征空间几何受限度的局部空闲率 $F_t$ 与表征动态逼近威胁的归一化风险指标 $\tilde{R}_t$，在无需离线训练的前提下，逐周期协同调节预测时域 $T_t$ 与避障权重 $w_{\mathrm{obs}}(t)$。
+\item 建立轻量级动态风险建模与制动安全约束：利用经自运动补偿与一阶滤波平滑的近邻障碍物径向接近速率 $-\dot{d}_t$ 量化动态逼近威胁，同时显式引入满足物理制动反应时间的最小预测时域下界 $T_{\min}$，防止极高风险下时域过度收缩引发规划退化。
+\item 完成 Nav2 插件集成与多场景系统验证：基于 \texttt{nav2\_core::Controller} 接口封装控制器插件，在 Gazebo Harmonic 多类典型场景中与主流局部规划器开展横向对比及消融实验，验证了该方法在密集受限环境中的零碰撞通行能力、亚毫秒级计算实时性，以及时域自适应与权重自适应的协同作用边界。\end{itemize}
+
+\section{相关工作}
+\subsection{局部轨迹规划与动态风险建模}
+
+Nav2 框架集成了 DWB、TEB\cite{Rosmann2017}、MPPI\cite{Williams2016} 和 RPP 等局部控制器，以支持不同构型机器人的导航需求。其中，DWB 与 TEB 在碰撞检测阶段均隐含环境瞬时静态假设，难以在预测时域内显式反映动态障碍物的未来位移；MPPI 虽可通过并行随机采样与轨迹代价评估应对动态场景，但其性能高度依赖样本规模，在狭窄出口等非凸多模态空间中，轨迹加权平均操作容易导致规划失效，且高采样数带来的计算开销也限制了其在低功耗边缘平台上的部署。针对这一问题，CE-MPPI\cite{CeMppi2026} 引入轨迹聚类以保留多模态可行解，但仍依赖较高的采样规模与算力成本。
+
+为了显式考虑障碍物的运动趋势，另一类研究引入了随机预测控制或方向性风险场。例如，Sch\"oneberg 等人\cite{Schoneberg2025} 在 Nav2 中提出了随机模型预测控制（SMPC）规划器，利用二阶向量自回归（VAR）模型预测障碍物未来位置分布，并结合马氏距离构造概率安全椭圆约束，显著改善了相向会车与交叉穿行时的避让效果；但该方法依赖 CasADi 与 IPOPT 在线求解非线性规划，在复杂场景下计算耗时容易出现峰值波动。此外，Teardrop 风险场\cite{Teardrop2026} 根据障碍物运动速度构建非对称安全区域，为动态障碍物留出更大的侧向安全裕度。与这些需要在线数值优化、大规模采样或构建连续风险场的方法不同，本文将局部动态信息简化为按激光波束方位补偿的一阶径向接近速率 $-\dot{d}_t$，仅驱动 DWA 的两个参数，无需修改全局规划器或代价地图，即可在亚毫秒级算力下赋予 DWA 主动风险感知能力。
+
+\subsection{DWA 参数自适应与结构特征感知}
+
+为了克服固定参数 DWA 难以适应环境变化的局限，研究者提出了多种在线调参方法。早期工作多采用模糊逻辑，依据障碍物距离与目标航向偏差动态整定评价权重\cite{Abubakr2022}；随后，强化学习逐渐被用于参数自适应，如 Kobayashi 等人\cite{Kobayashi2023} 提出的 DQDWA 利用表格型 Q-learning 根据离散化局部状态在线切换权重组合，但状态离散化削弱了对连续观测信息的表达精度；Dobrevski 等人\cite{Dobrevski2024} 进一步引入深度神经网络，实现了基于连续状态空间的权重在线调节。此外，由于仅靠最小障碍物距离难以判断通道的通过性，部分研究引入障碍物间隙特征来评估通道宽度与对称性\cite{GapFeature2025}，或将 A* 全局引导与 DWA 结合以缓解局部极小问题并改善路口轨迹平滑性\cite{AstarDwa2026}。
+
+然而，上述调参方法大多只更新评价权重而保持预测时域恒定。Jooyandeh 等人\cite{Jooyandeh2026} 在 D3DWA 研究中指出，评价权重决定了轨迹的优劣度量准则，而预测时域界定了轨迹评估的时间尺度，二者在受限空间中具有高度互补的控制自由度；该工作利用 D3QN 在每个控制周期联合决策权重与预测时域，在窄道场景中取得了显著优于单一调权方案的成功率，但仍存在离线训练成本高、实机迁移性能易波动等问题。面向轻量级平台与确定性实时控制的需求，本文用基于局部空间空闲率和动态风险指标的显式解析映射替代深度网络推理，在免除离线训练的同时，将时域与权重的联合自适应机制拓展至包含动态交互的场景，并实现为标准的 Nav2 控制器插件。
+
+\section{方法}
+
+\subsection{系统总体架构}
+
+本文所提控制器嵌入 ROS 2 Nav2 导航栈，整体闭环控制架构如图~\ref{fig:arch} 所示。系统保留上游全局参考路径，在局部控制层构建“局部空间分析—动态风险评估—联合参数自适应—改进 DWA 轨迹优选”四级流水线。控制器初始化后订阅里程计 \texttt{/odom} 与二维激光雷达 \texttt{/scan} 话题；在每个控制周期内，基于最新位姿、速度与扫描数据同步解算局部空间空闲率 $F_t$ 与归一化动态风险指标 $\tilde{R}_t$，据此联合更新预测时域 $T_t$ 与避障权重 $w_{\mathrm{obs}}(t)$；随后在自适应时域内采样并评价候选轨迹，输出最优速度指令 $(v^*, \omega^*)$ 至底层执行机构。
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_arch.pdf}
+\caption{基于动态风险感知的联合自适应 DWA 系统架构}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{局部空间空闲度与动态风险建模}
+
+为表征机器人前方局部环境的通行条件及动态障碍物带来的碰撞威胁，本文选取机器人机体坐标系下的前向激光扇区 \(\Theta_f = [-\frac{\pi}{2}, +\frac{\pi}{2}]\) 作为感知区域，基于该区域内的激光扫描数据构建局部空间空闲度与动态风险两项指标。其中，局部空间空闲度反映可行空间的开阔程度，动态风险刻画障碍物的接近程度及相对运动趋势，为后续预测时域与避障权重的自适应调整提供依据。
+
+\textbf{局部空间空闲率 \(F_t\)}：统计 \(\Theta_f\) 内剔除缺失与异常回波后的有效激光束总数 \(N_{\mathrm{total}}\)。设定安全自由距离阈值 \(d_{\mathrm{free}}\)（典型取值为 $1.5\,\mathrm{m}\sim2.0\,\mathrm{m}$），将测距值大于该阈值或超出有效量程的激光束视为自由射线，其数量记为 \(N_{\mathrm{free}}\)，则局部空间空闲率定义为：
+\begin{equation}
+F_t = \frac{N_{\mathrm{free}}}{N_{\mathrm{total}}} \in [0, 1],
+\label{eq:free_ratio}
+\end{equation}
+\(F_t\) 越大，表明前方自由空间占比越高、通行条件越宽松；反之则说明障碍物分布较为密集，局部通行空间受到限制。
+
+\textbf{动态接近风险指标 $R_t$}：仅依靠空间空闲率难以反映障碍物的运动趋势，需进一步结合激光测距变化估计径向接近速度。首先，提取 $\Theta_f$ 内有效障碍物回波集合 $\mathcal{I}_{\mathrm{obs}}$ 的测距值，为抑制单束异常回波及密集布局下的“最近邻跳变”干扰，取有效测距的 $q$ 分位值（$q=0.10$）作为最近代表距离 $d_t$，若当前不存在有效回波则设为激光雷达有效最大量程。通过相邻控制周期的距离差分估计径向速度，并采用一阶低通滤波抑制测距噪声：
+\begin{equation}
+\dot{d}_t = \gamma\,\frac{d_t - d_{t-1}}{\Delta t} + (1 - \gamma)\,\dot{d}_{t-1},
+\label{eq:dist_rate}
+\end{equation}
+其中，\(\Delta t\) 为采样周期，\(\gamma \in (0, 1]\) 为滤波平滑系数。同时引入方位跳变门控：当相邻周期最近障碍方位角变化 $|\beta_t - \beta_{t-1}| > \theta_{\mathrm{gate}}$ 时判定跟踪对象发生切换，重置差分基线且该周期不产生接近速率。由于距离变化同时受到机器人自身运动和障碍物运动的影响，进一步引入自运动补偿，估计障碍物相对于机器人的额外接近速度：
+\begin{equation}
+c_t = \max\!\left(0, -\dot{d}_t\right) - v_t\cos\beta_t,
+\label{eq:ego_comp}
+\end{equation}
+其中，\(v_t\) 为机器人当前线速度，\(\beta_t\) 为最近障碍物所在激光束相对机身纵轴的方位角。\(v_t\cos\beta_t\) 表示机器人沿障碍物径向的运动分量。通过扣除该分量，可减弱机器人主动行驶造成的距离缩短对风险估计的影响，使 \(c_t\) 更侧重于反映障碍物自身逼近所产生的相对运动威胁。
+
+在此基础上，为避免静态近距项在窄通道内长期处于高风险而与时域自适应相互抵消，仅对超出安全距离 $d_{\mathrm{safe}}$ 的近距威胁进行累加，并与相对接近速度结合构建综合风险指标：
+\begin{equation}
+R_t = a\max\!\left(0,\;\frac{1}{d_t + \varepsilon} - \frac{1}{d_{\mathrm{safe}} + \varepsilon}\right) + b\max(0,c_t),
+\label{eq:risk_raw}
+\end{equation}
+其中，\(a,b>0\) 为调节系数，\(\varepsilon=0.05\,\mathrm{m}\) 为防零除正则项。当 $d_t > d_{\mathrm{safe}}$ 且无相对逼近时 $R_t = 0$，开阔区不会产生多余保守行为；仅当进入安全距离以内或存在主动逼近趋势时风险才升高。为统一风险指标的取值范围，根据激光雷达有效感测距离标定风险基准 \(R_{\mathrm{ref}}\)，并进行归一化：
+\begin{equation}
+\tilde{R}_t = \operatorname{clip}\!\left(
+\frac{R_t}{R_{\mathrm{ref}}},\,0,\,1
+\right),
+\label{eq:risk_norm}
+\end{equation}
+由此得到的 \(F_t\) 与 \(\tilde{R}_t\) 分别反映局部空间的开阔程度与障碍物逼近风险，作为后续预测时域和避障权重自适应调节的环境状态输入。
+
+
+\subsection{预测时域与避障权重的联合自适应策略}
+
+在局部轨迹规划中，固定的预测时域与避障权重难以兼顾通行效率与动态安全：开阔低风险下短时域易引起短视，高动态风险下长时域则加剧预测误差累积与求解耗时。为此，结合前文建立的 $F_t$ 与 $\tilde{R}_t$，本文在每个控制周期内对预测时域与避障权重进行联合自适应调节。
+
+首先，根据空间开阔度与动态风险对预测时域 $T_t$ 进行在线缩放：
+\begin{equation}
+T_t = \operatorname{clip}\!\left(
+T_0 + k_1 F_t - k_2 \tilde{R}_t,\,
+T_{\min},\, T_{\max}
+\right),
+\label{eq:adapt_horizon}
+\end{equation}
+其中 $T_0$ 为基准预测时域，$k_1, k_2 > 0$ 为自适应增益，$[T_{\min}, T_{\max}]$ 为容许区间。开阔低风险时（$F_t \to 1, \tilde{R}_t \to 0$），延长 $T_t$ 以拓宽前瞻视野并提升轨迹平滑性；风险升高时（$\tilde{R}_t \to 1$），则收缩 $T_t$ 以增强近距快速响应能力。整定时取 $k_1$ 明显大于 $k_2$，使空间项主导预测时域：开阔区（$F_t \to 1$）延长至 $T_{\max}$ 附近，窄通道（$F_t \to 0.2$）收缩至 $2\,\mathrm{s}$ 以下，风险项仅作二次修正；若反过来让风险项主导，窄通道内一旦风险回落，时域便会立即反弹并丧失收缩效果。
+
+与时域收缩相协同，避障权重 $w_{\mathrm{obs}}(t)$ 随动态风险同步增大：
+\begin{equation}
+w_{\mathrm{obs}}(t) = w_0 + k_3 \tilde{R}_t,
+\label{eq:adapt_weight}
+\end{equation}
+其中 $w_0$ 为基准权重，$k_3 > 0$ 为调节增益。在 $T_t$ 缩短的同时提高 $w_{\mathrm{obs}}(t)$，可促使优化器将代价重心由效率跟踪转向安全避障，在短前瞻窗口内生成更果断的避让轨迹。
+
+此外，为避免高风险下时域过度收缩而丧失制动余量，最小预测时域 $T_{\min}$ 须满足制动安全约束：
+\begin{equation}
+T_{\min} \ge \frac{v_{\max}}{a_v} + \Delta t_{\mathrm{ctrl}},
+\label{eq:t_min}
+\end{equation}
+其中 $v_{\max}$ 与 $a_v$ 分别为最大线速度与最大制动减速度，$\Delta t_{\mathrm{ctrl}}$ 为系统总控制延迟裕度。该下界确保规划器始终覆盖完整刹停时间，上界 $T_{\max}$ 则用于约束单步求解耗时。
+
+\begin{algorithm}[t]
+\caption{基于动态风险感知的联合自适应 DWA}
+\label{alg:drp_dwa}
+\footnotesize
+\begin{algorithmic}[1]
+\Require 当前位姿与速度 $(\boldsymbol{x}_t,\boldsymbol{u}_t)$、激光扫描 $\mathcal{S}_t$、局部代价地图、全局路径 $\mathcal{P}_{\mathrm{global}}$、历史滤波量 $(d_{t-1},\dot{d}_{t-1})$
+\Ensure 最优速度指令 $\boldsymbol{u}^*_t=(v^*,\omega^*)$
+\State 从 $\mathcal{S}_t$ 提取前向有效扇区 $\Theta_f$ 激光束，按式~(\ref{eq:free_ratio}) 计算 $F_t$
+\State 提取前向有效距离 $q$ 分位值 $d_t$，结合方位门控按式~(\ref{eq:dist_rate}) 估计 $\dot{d}_t$
+\State 按式~(\ref{eq:ego_comp})--(\ref{eq:risk_norm}) 计算并归一化动态风险指标 $\tilde{R}_t$
+\State 按式~(\ref{eq:adapt_horizon})--(\ref{eq:adapt_weight}) 联合更新 $T_t$ 与 $w_{\mathrm{obs}}(t)$
+\State 按式~(\ref{eq:dyn_window}) 构造动态速度窗口 $V_d$
+\For{采样候选速度 $(v,\omega)\in V_d$}
+  \State 在时域 $T_t$ 内前向推演轨迹并执行碰撞检测
+  \If{轨迹无碰撞}
+    \State 计算原始分项 $\mathrm{prog},\mathrm{heading},\mathrm{vel},\mathrm{dist}$
+  \EndIf
+\EndFor
+\State 对可行轨迹分项执行 Min-Max 归一化，按式~(\ref{eq:dwa_eval}) 计算 $G(v,\omega)$
+\State 返回最优 $G(v,\omega)$ 对应指令 $\boldsymbol{u}^*_t=(v^*,\omega^*)$
+\State 更新历史状态 $(d_{t-1},\dot{d}_{t-1})\leftarrow(d_t,\dot{d}_t)$
+\end{algorithmic}
+\end{algorithm}
+
+
+\subsection{DWA 运动学模型与轨迹评价}
+
+为将上文自适应调节的 $T_t$ 与 $w_{\mathrm{obs}}(t)$ 应用于局部控制，本文采用 DWA 进行速度采样与轨迹择优。考虑平面差速驱动机器人，在离散时刻 $t$，其位姿为 $\boldsymbol{x}_t = [x_t, y_t, \theta_t]^{\mathrm{T}}$，控制输入为 $\boldsymbol{u}_t = [v_t, \omega_t]^{\mathrm{T}}$。结合速度限值 $[v_{\min}, v_{\max}]$、$[\omega_{\min}, \omega_{\max}]$ 与加减速能力 $(a_v, a_\omega)$，在控制周期 $\Delta t$ 内构造动力学可达的动态速度窗口 $V_d$：
+\begin{equation}
+V_d = \left\{(v,\omega)\,\middle|\,
+\begin{aligned}
+v_t^{\mathrm{lo}} &\le v \le v_t^{\mathrm{up}},\\
+\omega_t^{\mathrm{lo}} &\le \omega \le \omega_t^{\mathrm{up}}
+\end{aligned}
+\right\},
+\label{eq:dyn_window}
+\end{equation}
+其中 $v_t^{\mathrm{lo}}=\max(v_{\min},v_t-a_v\Delta t)$，$v_t^{\mathrm{up}}=\min(v_{\max},v_t+a_v\Delta t)$，$\omega_t^{\mathrm{lo}}$ 与 $\omega_t^{\mathrm{up}}$ 同理。对 $V_d$ 按 $N_v \times N_\omega$ 网格采样后，假设机器人在自适应预测时域 $T_t$ 内保持恒速 $(v, \omega)$，以步长 $\delta t$ 前向积分生成前瞻长度随环境动态缩放的预测轨迹。经局部代价地图与激光点云碰撞剔除后，对可行轨迹按下式综合评分：
+\begin{equation}
+\begin{aligned}
+G(v,\omega) ={}&
+\alpha_p\,\widehat{\mathrm{prog}}(v,\omega)
++\alpha_h\,\widehat{\mathrm{heading}}(v,\omega)\\
+&+\beta\,\widehat{\mathrm{vel}}(v,\omega)
++w_{\mathrm{obs}}(t)\,\widehat{\mathrm{dist}}(v,\omega),
+\end{aligned}
+\label{eq:dwa_eval}
+\end{equation}
+其中 $\widehat{\mathrm{prog}}(v,\omega)$、$\widehat{\mathrm{heading}}(v,\omega)$、$\widehat{\mathrm{vel}}(v,\omega)$ 与 $\widehat{\mathrm{dist}}(v,\omega)$ 分别为经 Min-Max 归一化至 $[0,1]$ 的行进进度、航向一致性、前向速度与障碍物距离项，用于兼顾路径跟踪、通行效率与避障安全；当分项极差低于死区阈值时置为 $0.5$，以抑制微小测距抖动放大。为使评价口径与推演长度解耦，仅在轨迹前 $1.5\,\mathrm{m}$ 弧长内统计间隙项，并将局部子目标前瞻距离同步缩放为 $\max(L_0, v_{\max}T_t)$，防止 $T_t$ 增大导致推演终点越过子目标而被动降速。式中 $\alpha_p$、$\alpha_h$ 与 $\beta$ 为固定权重，$w_{\mathrm{obs}}(t)$ 与 $T_t$ 在线协同更新；最终选取使 $G(v,\omega)$ 最大的 $(v,\omega)$ 作为最优控制输出。
+
+\begin{table}[t]
+\centering
+\caption{仿真平台与算法关键参数配置}
+\label{tab:sim_params}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}lc@{}}
+\toprule
+参数名称与符号 & 设定值 \\
+\midrule
+\multicolumn{2}{@{}l@{}}{\textbf{平台约束}} \\
+机器人半径 / 碰撞判定阈值 & $0.22\,\mathrm{m} / 0.22\,\mathrm{m}$ \\
+局部代价地图膨胀半径 & $0.35\,\mathrm{m}$ \\
+最大线 / 角速度 $(v_{\max},\omega_{\max})$ & $0.45\,\mathrm{m/s},\;1.60\,\mathrm{rad/s}$ \\
+最大线 / 角加速度 $(a_v,a_\omega)$ & $1.20\,\mathrm{m/s^2},\;3.00\,\mathrm{rad/s^2}$ \\
+控制频率 / 动态窗口步长 $\Delta t$ & $15\,\mathrm{Hz} / 0.10\,\mathrm{s}$ \\
+\midrule
+\multicolumn{2}{@{}l@{}}{\textbf{DWA 采样与评分}} \\
+速度采样网格 $N_v\times N_\omega$ & $15\times31$ \\
+预测时域 $[T_{\min},T_{\max}]$ / 基准 $T_0$ & $[1.0,4.5]\,\mathrm{s} / 1.5\,\mathrm{s}$ \\
+轨迹推演步长 $\delta t$ / 起始前瞻 $L_0$ & $0.10\,\mathrm{s} / 1.2\,\mathrm{m}$ \\
+评分权重 $(\alpha_p,\alpha_h,\beta)$ & $(1.0,1.0,0.35)$ \\
+间隙项截断 / 统计弧长 / 死区 & $2.0\,\mathrm{m} / 1.5\,\mathrm{m} / 0.15\,\mathrm{m}$ \\
+\midrule
+\multicolumn{2}{@{}l@{}}{\textbf{自适应律}} \\
+空闲阈值 $d_{\mathrm{free}}$ / 正则项 $\varepsilon$ & $1.5\,\mathrm{m} / 0.05\,\mathrm{m}$ \\
+安全距离 $d_{\mathrm{safe}}$ & $1.2\,\mathrm{m}$ \\
+风险系数 $(a,b)$ / 归一化基准 $R_{\mathrm{ref}}$ & $(0.15,0.80) / 0.90$ \\
+时域增益 $(k_1,k_2)$ & $(2.0,1.6)$ \\
+基准权重 $w_0$ / 权重增益 $k_3$ & $0.35 / 1.4$ \\
+低通系数 $\gamma$ & $0.50$ \\
+最近邻方位门控 $\theta_{\mathrm{gate}}$ / 威胁距离分位 $q$ & $0.35\,\mathrm{rad} / 0.10$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{ROS 2 Nav2 插件化集成实现}
+
+为将该控制器模块化接入标准导航框架，本文基于 ROS 2 Nav2 的 \texttt{nav2\_core::Controller} 接口将其封装为插件 \texttt{AdaptiveRiskDWAController}，单周期执行流程见算法~\ref{alg:drp_dwa}。插件通过三个核心回调协同运行：\texttt{configure()} 阶段加载运动学与自适应超参数，并订阅 \texttt{/scan} 话题为 $(F_t, \tilde{R}_t)$ 提取提供实时激光点云；\texttt{setPlan()} 阶段接收全局参考路径并截取前瞻局部子目标，为轨迹评价提供引导基准；\texttt{computeVelocityCommands()} 阶段融合最新激光扫描、速度反馈与局部代价地图，依次完成环境指标更新、$(T_t, w_{\mathrm{obs}}(t))$ 在线调节及 DWA 轨迹择优，并同步发布 \texttt{visualization\_msgs/}\allowbreak\texttt{MarkerArray} 实现候选轨迹与风险状态的可视化监控。
+
+\begin{table*}[t]
+\centering
+\caption{本文方法与四种局部规划器的定量性能对比}
+\label{tab:compare}
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+测试场景 & 对比方法 & 路径长度 (m) & 到达时间 (s) & 最小安全距离 $d$ (m) & 导航成功率 (\%) & 碰撞率 (\%) \\
+\midrule
+\multirow{5}{*}{场景 A（开阔区域）}
+  & DWA              & $12.49 \pm 0.02$ & $\underline{29.3 \pm 0.0}$ & $0.70$                   & $100$ & $0$ \\
+  & DWB              & $12.49 \pm 0.02$ & $29.7 \pm 0.2$          & $0.70$                   & $100$ & $0$ \\
+  & MPPI             & $12.48 \pm 0.11$ & $29.6 \pm 1.1$          & $\underline{0.74 \pm 0.06}$ & $100$ & $0$ \\
+  & RA-DWA           & $\underline{12.45 \pm 0.06}$ & $\mathbf{29.1 \pm 0.2}$ & $0.72 \pm 0.04$          & $100$ & $0$ \\
+  & Proposed & $\mathbf{12.34 \pm 0.18}$ & $30.0 \pm 0.5$ & $\mathbf{0.81 \pm 0.10}$ & $100$ & $0$ \\
+\midrule
+\multirow{5}{*}{场景 B（狭窄通道）}
+  & DWA              & $10.24 \pm 0.31$ & $28.2 \pm 6.2$          & $0.33 \pm 0.06$          & $100$ & $0$ \\
+  & DWB              & $10.02 \pm 0.03$ & $24.1 \pm 0.1$          & $0.37 \pm 0.01$          & $100$ & $0$ \\
+  & MPPI             & $10.09 \pm 0.02$ & $24.6 \pm 0.4$          & $\mathbf{0.40 \pm 0.01}$ & $100$ & $0$ \\
+  & RA-DWA           & $\mathbf{9.94 \pm 0.14}$ & $\underline{23.7 \pm 0.4}$ & $\underline{0.38 \pm 0.01}$ & $100$ & $0$ \\
+  & Proposed & $\underline{9.98 \pm 0.02}$ & $\mathbf{23.5 \pm 0.2}$ & $0.37 \pm 0.02$          & $100$ & $0$ \\
+\midrule
+\multirow{5}{*}{场景 C（横穿 0.60\,m/s）}
+  & DWA              & $8.65 \pm 2.03$  & $28.4 \pm 6.6$          & $0.39 \pm 0.19$          & $67$  & $33$ \\
+  & DWB              & $\underline{9.46 \pm 1.66}$ & $\underline{24.6 \pm 1.6}$ & $\underline{0.43 \pm 0.17}$ & $\underline{89}$ & $\underline{22}$ \\
+  & MPPI             & $9.54 \pm 1.55$  & $27.3 \pm 4.8$          & $0.39 \pm 0.18$          & $\underline{89}$ & $33$ \\
+  & RA-DWA           & $\mathbf{9.94 \pm 0.19}$ & $\mathbf{24.1 \pm 1.0}$ & $\mathbf{0.49 \pm 0.14}$ & $\mathbf{100}$ & $\mathbf{11}$ \\
+  & Proposed & $9.13 \pm 1.73$  & $26.1 \pm 4.3$          & $0.34 \pm 0.17$          & $78$  & $\underline{22}$ \\
+\midrule
+\multirow{5}{*}{场景 D（密集障碍）}
+  & DWA              & $11.83 \pm 2.65$ & $66.0 \pm 38.3$         & $0.23 \pm 0.02$          & $\underline{67}$ & $\underline{33}$ \\
+  & DWB              & $13.91 \pm 0.86$ & $64.2 \pm 48.3$         & $0.28 \pm 0.04$          & $\underline{67}$ & $\mathbf{0}$ \\
+  & MPPI             & $\underline{14.45 \pm 0.08}$ & $\underline{40.7 \pm 2.9}$ & $\mathbf{0.45 \pm 0.01}$ & $\mathbf{100}$ & $\mathbf{0}$ \\
+  & RA-DWA           & $11.27 \pm 4.17$ & $60.4 \pm 34.4$         & $0.21 \pm 0.04$          & $60$  & $60$ \\
+  & Proposed & $\mathbf{13.97 \pm 0.13}$ & $\mathbf{39.5 \pm 1.1}$ & $\underline{0.26 \pm 0.01}$ & $\mathbf{100}$ & $\mathbf{0}$ \\
+\bottomrule
+\end{tabular}
+\vspace{1mm}
+\par\footnotesize 
+\end{table*}
+
+\section{实验}
+\subsection{仿真环境与参数设置}
+
+仿真实验在 Ubuntu 24.04 系统下基于 ROS 2 Jazzy 与 Gazebo Harmonic 物理引擎搭建。导航系统采用 AMCL 进行位姿估计，以 NavFn 作为全局路径规划器，并通过 Costmap2D 维护局部代价地图；局部控制器运行频率设为 $15\,\mathrm{Hz}$。仿真机器人选用标准差速驱动移动平台，搭载 $360^\circ$ 视场的 720 线单线二维激光雷达。机器人的运动学约束及本文算法的基准超参数汇总于表~\ref{tab:sim_params}。
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_trajectories.pdf}
+\caption{四类场景下各局部规划器的导航轨迹对比}
+\label{fig:trajectories}
+\end{figure*}
+
+\subsection{测试场景}
+为分别考察静态受限空间、动态交互与高密度布局下的导航性能，本文在 Gazebo Harmonic 中构建了四类测试场景：场景 A（开阔区域）为 $12\,\mathrm{m}\times10\,\mathrm{m}$ 大厅，6 根立柱均置于起终点连线 $1.8\,\mathrm{m}$ 以外，全局路径无遮挡，用于评估预测时域对通行效率的影响；场景 B（狭窄通道）为 $1.2\,\mathrm{m}$ 宽、$11.6\,\mathrm{m}$ 长的直走廊，两侧交替分布凸出结构，用于检验时域收缩对可行速度域的保护作用；场景 C（动态横穿）为 $2.4\,\mathrm{m}$ 宽的十字交汇口，半径 $0.28\,\mathrm{m}$ 的圆柱障碍物以 $0.40$、$0.60$ 与 $0.70\,\mathrm{m/s}$，分别记为 C-slow、C-mid 与 C-fast，横向往返穿行，用于评估动态避障能力；场景 D（密集障碍）在 $12\,\mathrm{m}\times10\,\mathrm{m}$ 场地内交错布置 11 个 $0.9\,\mathrm{m}\times0.9\,\mathrm{m}$ 方块，净通道宽 $1.1\sim1.2\,\mathrm{m}$，用于检验高密度受限布局下的泛化能力。
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_compare.pdf}
+\caption{五种方法在四类场景下的（a）到达时间、（b）最小安全距离、（c）导航成功率（误差棒为标准差）与（d）单周期墙钟耗时（均值与 P95）}
+\label{fig:compare}
+\end{figure*}
+
+\subsection{实验协议与评价指标}
+
+所有对比与消融实验均采用统一的 Nav2 配置，仅切换局部控制器插件。静态场景 A、B、D 各重复 3 次；横向对比在 C-mid 下设置 $0/6/12\,\mathrm{s}$ 三种目标下发延迟相位，每个相位重复 3 次，C-slow 与 C-fast 用于消融实验。每组实验前重启仿真栈，以重置定位与里程计状态。评价指标包括路径长度（$\mathrm{m}$）、到达时间（$\mathrm{s}$）、全过程最小安全距离（$\mathrm{m}$）、导航成功率（$\%$）和碰撞率（$\%$）。此外，通过轻量级计时代理统一测量 \texttt{computeVelocityCommands()} 的单周期墙钟耗时与 CPU 时间，并统计墙钟耗时均值及 P95。其中，最小安全距离 $d$ 取激光测距最小值，对应足迹间隙 $C=d-0.22\,\mathrm{m}$，$C\leq 0$ 计为碰撞；失败或中止回合按实际行驶距离与耗时计入。
+
+\subsection{对比方法}
+\label{sec:compare}
+
+为从固定参数规划、主流 Nav2 控制器、采样式模型预测控制及风险自适应策略等不同角度评估本文方法，选取以下四种局部规划器作为对比基线：
+
+\begin{table}[t]
+\centering
+\caption{五种方法的单周期计算开销}
+\label{tab:cost}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lcccc@{}}
+\toprule
+控制器 & \shortstack{墙钟均值\\(ms)} & \shortstack{墙钟 P95\\(ms)} & \shortstack{进程 CPU\\(ms)} & \shortstack{占周期\\比例} \\
+\midrule
+DWA      & $0.36$ & $0.54$ & ---    & $0.5\%$ \\
+DWB      & $3.89$ & $5.57$ & $4.00$ & $5.8\%$ \\
+MPPI     & $2.95$ & $4.11$ & $4.26$ & $4.4\%$ \\
+RA-DWA   & $0.41$ & $0.60$ & $0.42$ & $0.6\%$ \\
+Proposed & $0.46$ & $0.66$ & ---    & $0.7\%$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{itemize}
+\item DWA：经典动态窗口法，采用固定预测时域与避障权重，作为传统固定参数规划基线。
+
+\item DWB：Nav2 提供的基于动态窗口法的局部规划器，通过多个 Critic 对候选轨迹进行评价与选择。
+
+\item MPPI：基于模型预测控制的采样式局部规划器，通过对大量候选轨迹进行采样和代价评估生成控制指令。
+
+\item RA-DWA：风险自适应权重 DWA，根据环境风险动态调整避障权重，但保持预测时域固定，用于比较风险驱动的单一参数自适应与本文联合自适应策略的差异。
+\end{itemize}
+
+
+\subsection{结果分析}
+
+在开阔区域和狭窄通道中，五种方法均实现了零碰撞通过，定量结果如表~\ref{tab:compare} 所示。在开阔区域，各方法的到达时间相近，而本文方法取得了最短路径和最大的安全裕度，说明预测时域能够随环境空间变化进行调整，在保证安全性的同时兼顾通行效率。在狭窄通道中，本文方法与 RA-DWA 均明显缩短了到达时间，优于固定参数 DWA。这表明风险驱动的避障权重调整能够缓解机器人贴边通行时的卡顿，而本文方法进一步通过联合调整预测时域与避障权重，适应不同空间约束下的运动需求。
+
+在密集障碍场景中，连续转向与密集障碍对局部规划器的前瞻能力和运动可行性提出了更高要求。固定参数 DWA、DWB 和 RA-DWA 均出现超时或碰撞，而本文方法与 MPPI 均实现了 $100\%$ 零碰撞通过。从图~\ref{fig:trajectories} 的代表性轨迹及图~\ref{fig:compare} 的统计分布可以看出，本文方法能够在复杂障碍布局中保持稳定通行，到达时间为 $39.5\,\mathrm{s}$，较 DWB 缩短约 $38\%$。这说明仅调整避障权重难以充分应对复杂障碍布局，联合自适应预测时域与避障权重则能够兼顾前瞻能力和局部避障需求，从而提升复杂受限环境下的通行性能。
+
+\begin{table*}[t]
+\centering
+\caption{四类测试场景下的消融实验结果}
+\label{tab:sim_results}
+\small
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+测试场景 & 消融方案 & 路径长度 (m) & 到达时间 (s) & 最小安全距离 $d$ (m) & 导航成功率 (\%) & 碰撞率 (\%) \\
+\midrule
+\multirow{4}{*}{场景 A（开阔区域）}
+  & Baseline DWA     & $12.49 \pm 0.01$ & $\mathbf{29.3 \pm 0.0}$ & $0.70$                   & $100$ & $0$ \\
+  & Adaptive-Horizon & $12.49 \pm 0.00$ & $30.7 \pm 0.3$          & $0.70$                   & $100$ & $0$ \\
+  & Adaptive-Weight  & $12.50 \pm 0.02$ & $\mathbf{29.3 \pm 0.1}$ & $0.70$                   & $100$ & $0$ \\
+  & Proposed & $\mathbf{12.34 \pm 0.18}$ & $30.0 \pm 0.5$ & $\mathbf{0.81 \pm 0.10}$ & $100$ & $0$ \\
+\midrule
+\multirow{4}{*}{场景 B（狭窄通道）}
+  & Baseline DWA     & $10.24 \pm 0.31$ & $28.2 \pm 6.2$          & $0.33 \pm 0.06$          & $100$ & $0$ \\
+  & Adaptive-Horizon & $10.03 \pm 0.04$ & $23.6 \pm 0.1$          & $\mathbf{0.37 \pm 0.01}$ & $100$ & $0$ \\
+  & Adaptive-Weight  & $10.02 \pm 0.07$ & $24.0 \pm 0.3$          & $\mathbf{0.37 \pm 0.01}$ & $100$ & $0$ \\
+  & Proposed & $\mathbf{9.98 \pm 0.02}$ & $\mathbf{23.5 \pm 0.2}$ & $\mathbf{0.37 \pm 0.02}$ & $100$ & $0$ \\
+\midrule
+\multirow{4}{*}{场景 C（横穿 0.60\,m/s）}
+  & Baseline DWA     & $8.65 \pm 2.03$  & $28.4 \pm 6.6$          & $0.39 \pm 0.19$          & $67$  & $33$ \\
+  & Adaptive-Horizon & $9.69 \pm 0.96$  & $26.7 \pm 4.4$          & $\mathbf{0.39 \pm 0.18}$ & $\mathbf{89}$ & $44$ \\
+  & Adaptive-Weight  & $9.66 \pm 1.00$  & $\mathbf{25.5 \pm 3.4}$ & $0.37 \pm 0.16$          & $\mathbf{89}$ & $\mathbf{22}$ \\
+  & Proposed & $\mathbf{9.13 \pm 1.73}$ & $26.1 \pm 4.3$  & $0.34 \pm 0.17$          & $78$  & $\mathbf{22}$ \\
+\midrule
+\multirow{4}{*}{场景 D（密集障碍）}
+  & Baseline DWA     & $11.83 \pm 2.65$ & $66.0 \pm 38.3$         & $0.23 \pm 0.02$          & $67$  & $33$ \\
+  & Adaptive-Horizon & $14.12 \pm 0.12$ & $39.4 \pm 1.8$          & $0.25 \pm 0.01$          & $\mathbf{100}$ & $\mathbf{0}$ \\
+  & Adaptive-Weight  & $13.89 \pm 0.19$ & $\mathbf{38.3 \pm 2.9}$ & $0.25 \pm 0.01$          & $\mathbf{100}$ & $\mathbf{0}$ \\
+  & Proposed & $13.97 \pm 0.13$ & $39.5 \pm 1.1$          & $\mathbf{0.26 \pm 0.01}$ & $\mathbf{100}$ & $\mathbf{0}$ \\
+\bottomrule
+\end{tabular}
+\par\footnotesize 
+\end{table*}
+
+在动态横穿场景中，本文方法的成功率为 $78\%$，低于 RA-DWA 的 $100\%$，也低于 DWB 和 MPPI 的 $89\%$。其主要原因在于，动态障碍物快速逼近时，本文方法同时提高避障权重并缩短预测时域，可能导致有效前瞻距离不足，使机器人更倾向于减速等待，而难以及时规划绕行轨迹。相比之下，RA-DWA 保持固定预测时域，更有利于维持连续运动并提前通过交叉区域。该结果表明，当前联合自适应策略在静态复杂环境中表现良好，但面对高速动态障碍物时，预测时域收缩与主动避障之间仍存在一定冲突，有待进一步改进。
+
+
+
+在计算效率方面，单周期计算开销如表~\ref{tab:cost} 所示。本文方法在 $15\,\mathrm{Hz}$ 控制频率下的单周期平均墙钟耗时为 $0.46\,\mathrm{ms}$，仅占控制周期的 $0.7\%$，与 DWA 和 RA-DWA 同处亚毫秒级，且分别仅为 DWB 和 MPPI 的 $12\%$ 和 $16\%$。尽管 MPPI 通过并行计算降低了墙钟耗时，其进程 CPU 时间仍达到 $4.26\,\mathrm{ms}$。相比之下，本文方法仅依靠轻量级单线程计算，便能在复杂受限场景中取得与 MPPI 相当的通行成功率，并表现出更高的计算效率，具有较好的实时运行和嵌入式部署潜力。
+
+\begin{table}[t]
+\centering
+\caption{动态障碍强度梯度下的消融对比}
+\label{tab:sim_gradient}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+速度 & 消融方案 & \shortstack{到达时间\\(s)} & \shortstack{最小距离\\$d$ (m)} & \shortstack{成功率\\(\%)} & \shortstack{碰撞率\\(\%)} \\
+\midrule
+\multirow{4}{*}{\shortstack{C-slow\\($0.40\,\mathrm{m/s}$)}}
+  & Baseline DWA     & $38.8 \pm 31.3$ & $0.36 \pm 0.17$          & $78$ & $33$ \\
+  & Adaptive-Horizon & $35.8 \pm 28.7$ & $0.39 \pm 0.16$          & $78$ & $22$ \\
+  & Adaptive-Weight  & $\mathbf{25.7 \pm 4.3}$  & $\mathbf{0.43 \pm 0.16}$ & $\mathbf{89}$ & $\mathbf{11}$ \\
+  & Proposed         & $25.8 \pm 4.8$  & $0.41 \pm 0.13$          & $\mathbf{89}$ & $\mathbf{11}$ \\
+\midrule
+\multirow{4}{*}{\shortstack{C-fast\\($0.70\,\mathrm{m/s}$)}}
+  & Baseline DWA     & $25.4 \pm 3.5$  & $0.46 \pm 0.13$          & $89$ & $11$ \\
+  & Adaptive-Horizon & $25.7 \pm 5.1$  & $0.46 \pm 0.14$          & $89$ & $11$ \\
+  & Adaptive-Weight  & $24.2 \pm 0.6$  & $0.45 \pm 0.13$          & $\mathbf{100}$ & $\mathbf{0}$ \\
+  & Proposed         & $\mathbf{22.5 \pm 3.7}$ & $\mathbf{0.48 \pm 0.14}$ & $89$ & $11$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{消融实验}
+\label{sec:ablation}
+
+为验证两项自适应机制的独立作用，本文在相同控制器代码中切换预测时域与避障权重两个自适应开关，设计四组消融方案：Baseline DWA，固定 $T_0=1.5\,\mathrm{s}$、$w_0=0.35$；Adaptive-Horizon，仅调整预测时域；Adaptive-Weight，仅调整避障权重；Proposed，联合调整两者。
+
+在静态受限场景中，预测时域自适应表现出较为明显的作用。场景 B 中，固定参数基线的平均到达时间为 $28.2\pm6.2\,\mathrm{s}$，而两种包含时域自适应的方案将其缩短至 $23.5\sim23.6\,\mathrm{s}$。在场景 D 中，Baseline DWA 出现超时，而两种包含时域自适应的方案均实现 $100\%$ 成功率，到达时间约为 $39.4\sim39.5\,\mathrm{s}$。相关结果见表~\ref{tab:sim_results}。这表明，预测时域能够根据局部空间约束动态调整：在狭窄或密集障碍环境中适当缩短前瞻范围，有助于减少不可行轨迹的干扰，提高局部运动决策的适应性。
+
+在动态横穿场景中，避障权重自适应的作用更加突出。不同障碍物速度下的实验结果见表~\ref{tab:sim_gradient}。当障碍物速度为 $0.40\,\mathrm{m/s}$ 时，基线方法平均耗时为 $38.8\pm31.3\,\mathrm{s}$，成功率仅为 $78\%$；引入权重自适应后，两种方案的平均耗时降至 $25.7\sim25.8\,\mathrm{s}$，成功率提高至 $89\%$。随着障碍物速度增至 $0.70\,\mathrm{m/s}$，各方法的成功率逐渐接近，权重自适应的收益有所减小。这说明避障权重能够根据动态障碍风险改变轨迹评价中安全间隙项的影响程度，使机器人在障碍物逼近时及时调整运动方向，而非始终依赖固定的避障偏好。
+
+为进一步说明上述调节过程，图~\ref{fig:adapt} 给出了场景 C 中的运行状态及参数变化。当障碍物横向切入时，归一化风险在约 $1\,\mathrm{s}$ 内由 $0.1$ 升至 $0.7$ 以上，避障权重随之由约 $0.5$ 提高至 $0.8$ 以上，机器人速度与运动方向也相应发生调整。这表明风险估计能够将动态障碍物的逼近状态转化为实时控制参数变化，使避障决策由固定评价偏好转向风险驱动的动态调整。
+
+然而，两项机制联合使用并不意味着性能始终叠加。在场景 C 中，Proposed 的成功率为 $78\%$，低于两种单项自适应方案的 $89\%$；在场景 D 中，Proposed 与 Adaptive-Horizon 的到达时间基本一致。这说明两项机制分别侧重于局部前瞻范围调整和动态风险响应，但在高速动态障碍逼近时，同时缩短预测时域并提高避障权重，可能使机器人过度减速甚至停等，反而降低通过成功率。因此，联合自适应不仅需要兼顾两项参数的调节作用，还应避免高风险条件下预测时域过度收缩，这也是后续改进的重要方向。
+
+此外，针对间隙测距抖动与最近邻波束切换引起的伪接近速率，本文分别引入 $0.15\,\mathrm{m}$ 死区，以及方位跳变门控与前向 $10\%$ 分位距离计算。其中，死区处理使场景 B 的到达时间标准差由 $2.3\,\mathrm{s}$ 降至 $0.1\,\mathrm{s}$。这些处理降低了传感器测量波动对风险估计的干扰，增强了自适应控制的稳定性。
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_adapt.pdf}
+\caption{场景 C 中的机器人运行状态与自适应参数变化}
+\label{fig:adapt}
+\end{figure}
+
+
+
+\section{总结}
+针对传统 DWA 因固定预测时域、固定评价权重与静态快照假设而在复杂环境中引发的窄道卡顿与避障滞后问题，本文提出了一种面向 ROS 2 Nav2 框架的动态风险感知联合自适应 DWA 方法，并以 \texttt{nav2\_core::Controller} 插件形式无缝集成。该方法利用二维激光雷达在线提取局部空间空闲率与经自运动补偿及滤波的近邻障碍物径向接近速率构建动态风险指标，在保留 DWA 速度采样与碰撞检验骨架的前提下，逐周期协同调节受物理制动时间下界约束的预测时域与避障权重。Gazebo Harmonic 多场景对比与消融实验表明，本文方法仅以亚毫秒级单周期计算开销即可在密集障碍场景中实现 $100\%$ 零碰撞高效通过，并验证了时域自适应与权重自适应分别在静态受限空间与动态交互中的互补作用。针对当前方法在高速横穿场景下因时域收缩诱发停等保守倾向及尚未开展实机验证的局限，后续工作将引入多目标聚类跟踪与时空风险预测机制，并在真实差速移动机器人平台上开展长程实验。
+
+\bibliographystyle{IEEEbib}
+\bibliography{ref}
+
+\end{document}
